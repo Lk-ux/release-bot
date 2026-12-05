@@ -14,8 +14,10 @@ type Video = {
 
 const FEED_TIMEOUT_MS = 12_000;
 const DISCORD_TIMEOUT_MS = 10_000;
+const LOCK_TTL_MS = 4 * 60_000;
+const CHANNEL_ID_PATTERN = /^UC[a-zA-Z0-9_-]{22}$/;
 
-function xmlText(value: string): string {
+function decodeXml(value: string): string {
   return value
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/&amp;/g, "&")
@@ -26,21 +28,32 @@ function xmlText(value: string): string {
     .trim();
 }
 
-function tagValue(xml: string, tag: string): string {
-  const match = xml.match(new RegExp(`<(?:[\\w-]+:)?${tag}\\b[^>]*>([\\s\\S]*?)<\\/(?:[\\w-]+:)?${tag}>`, "i"));
-  return match ? xmlText(match[1]) : "";
+function xmlTag(tag: string): string {
+  return `(?:[\\w-]+:)?${tag}`;
+}
+
+function extractTag(xml: string, tag: string): string {
+  const qualified = xmlTag(tag);
+  const match = xml.match(new RegExp(`<${qualified}\\b[^>]*>([\\s\\S]*?)<\\/${qualified}\\s*>`, "i"));
+  return match ? decodeXml(match[1]) : "";
 }
 
 export function parseYouTubeFeed(xml: string): Video[] {
-  const entries = xml.match(/<entry(?:\s[^>]*)?>[\s\S]*?<\/entry>/gi) ?? [];
+  const entries = xml.match(/<entry(?:\\s[^>]*)?>[\\s\\S]*?<\\/entry>/gi) ?? [];
   return entries.map((entry) => {
-    const id = tagValue(entry, "videoId");
-    const channelId = tagValue(entry, "channelId");
-    const title = tagValue(entry, "title");
-    const published = tagValue(entry, "published");
-    const link = entry.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*>/i)?.[1] ?? "";
-    return { id, channelId, title, published, url: link || (id ? `https://www.youtube.com/watch?v=${encodeURIComponent(id)}` : "") };
-  }).filter((video) => video.id && video.title && video.url && video.published);
+    const id = extractTag(entry, "videoId");
+    const channelId = extractTag(entry, "channelId");
+    const title = extractTag(entry, "title");
+    const published = extractTag(entry, "published");
+    const link = entry.match(/<link\\b[^>]*href=["']([^"']+)["'][^>]*>/i)?.[1] ?? "";
+    return {
+      id,
+      channelId,
+      title,
+      published,
+      url: link || (id ? `https://www.youtube.com/watch?v=${encodeURIComponent(id)}` : ""),
+    };
+  }).filter((video) => video.id && video.title && video.url && Number.isFinite(Date.parse(video.published)));
 }
 
 async function fetchFeed(channelId: string): Promise<Video[]> {
@@ -52,9 +65,13 @@ async function fetchFeed(channelId: string): Promise<Video[]> {
   });
   if (!response.ok) throw new Error(`YouTube feed returned HTTP ${response.status}`);
   const xml = await response.text();
-  if (!xml.includes("<feed") || !xml.includes("youtube.com")) throw new Error("YouTube returned an unexpected feed document");
+  if (!/<feed(?:\\s|>)/i.test(xml) || !xml.includes("youtube.com")) {
+    throw new Error("YouTube returned an unexpected feed document");
+  }
   const videos = parseYouTubeFeed(xml);
-  if (videos.some((video) => video.channelId !== channelId)) throw new Error("Feed contained an unexpected channel ID");
+  if (videos.some((video) => video.channelId !== channelId)) {
+    throw new Error("Feed contained an unexpected channel ID");
+  }
   return videos;
 }
 
@@ -83,38 +100,70 @@ async function postToDiscord(video: Video, webhookUrl: string): Promise<void> {
 }
 
 async function getState(db: D1Database, key: string): Promise<string | null> {
-  const row = await db.prepare("SELECT value FROM bot_state WHERE key = ?").bind(key).first<{ value: string }>();
+  const row = await db.prepare("SELECT value FROM bot_state WHERE key = ?")
+    .bind(key).first<{ value: string }>();
   return row?.value ?? null;
 }
 
 async function setState(db: D1Database, key: string, value: string): Promise<void> {
-  await db.prepare("INSERT INTO bot_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-    .bind(key, value).run();
+  await db.prepare(
+    "INSERT INTO bot_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+  ).bind(key, value).run();
 }
 
 async function recordSent(db: D1Database, video: Video): Promise<void> {
-  await db.prepare("INSERT OR IGNORE INTO sent_videos (video_id, title, published_at, sent_at) VALUES (?, ?, ?, ?)")
-    .bind(video.id, video.title, video.published, new Date().toISOString()).run();
+  await db.prepare(
+    "INSERT OR IGNORE INTO sent_videos (video_id, title, published_at, sent_at) VALUES (?, ?, ?, ?)",
+  ).bind(video.id, video.title, video.published, new Date().toISOString()).run();
+}
+
+async function acquireLock(db: D1Database): Promise<boolean> {
+  const now = Date.now();
+  const expiresAt = now + LOCK_TTL_MS;
+  const result = await db.prepare(
+    "INSERT INTO bot_state (key, value) VALUES ('poll_lock', ?) " +
+    "ON CONFLICT(key) DO UPDATE SET value = excluded.value " +
+    "WHERE CAST(bot_state.value AS INTEGER) < ?",
+  ).bind(String(expiresAt), now).run();
+  return (result.meta?.changes ?? 0) > 0;
+}
+
+async function releaseLock(db: D1Database): Promise<void> {
+  await db.prepare("DELETE FROM bot_state WHERE key = 'poll_lock'").run();
+}
+
+function validateConfig(env: Env): void {
+  if (!CHANNEL_ID_PATTERN.test(env.YOUTUBE_CHANNEL_ID)) {
+    throw new Error("YOUTUBE_CHANNEL_ID must be UC followed by 22 letters, digits, underscores, or hyphens");
+  }
+  let webhook: URL;
+  try {
+    webhook = new URL(env.DISCORD_WEBHOOK_URL);
+  } catch {
+    throw new Error("DISCORD_WEBHOOK_URL must be a valid Discord HTTPS webhook URL");
+  }
+  if (
+    webhook.protocol !== "https:" ||
+    !["discord.com", "discordapp.com"].includes(webhook.hostname) ||
+    !/^\/api\/webhooks\/\d+\/[\w.-]+\/?$/.test(webhook.pathname)
+  ) {
+    throw new Error("DISCORD_WEBHOOK_URL must be a valid Discord HTTPS webhook URL");
+  }
 }
 
 async function poll(env: Env): Promise<{ announced: number; initialized: boolean }> {
-  if (!/^UC[a-zA-Z0-9_-]{22}$/.test(env.YOUTUBE_CHANNEL_ID)) {
-    throw new Error("YOUTUBE_CHANNEL_ID must be a valid YouTube channel ID (UC followed by 22 characters)");
-  }
-  const webhook = new URL(env.DISCORD_WEBHOOK_URL);
-  if (webhook.protocol !== "https:" || webhook.hostname !== "discord.com" && webhook.hostname !== "discordapp.com") {
-    throw new Error("DISCORD_WEBHOOK_URL must be a Discord HTTPS webhook URL");
-  }
-
+  validateConfig(env);
   const videos = (await fetchFeed(env.YOUTUBE_CHANNEL_ID)).sort(
     (a, b) => Date.parse(a.published) - Date.parse(b.published),
   );
+
   const initialized = await getState(env.DB, "initialized");
   if (!initialized) {
     for (const video of videos) await recordSent(env.DB, video);
     await setState(env.DB, "initialized", "true");
     await setState(env.DB, "last_check", new Date().toISOString());
     await setState(env.DB, "last_status", "baseline");
+    await setState(env.DB, "last_error", "");
     return { announced: 0, initialized: true };
   }
 
@@ -123,19 +172,30 @@ async function poll(env: Env): Promise<{ announced: number; initialized: boolean
     const exists = await env.DB.prepare("SELECT 1 AS found FROM sent_videos WHERE video_id = ?")
       .bind(video.id).first<{ found: number }>();
     if (exists) continue;
+
+    // Persist only after Discord confirms acceptance. A crash between this POST and
+    // the D1 write may produce a duplicate, which is the deliberate at-least-once trade-off.
     await postToDiscord(video, env.DISCORD_WEBHOOK_URL);
     await recordSent(env.DB, video);
     announced += 1;
   }
+
   await setState(env.DB, "last_check", new Date().toISOString());
   await setState(env.DB, "last_status", "ok");
+  await setState(env.DB, "last_error", "");
   return { announced, initialized: false };
 }
 
 export default {
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil((async () => {
+      let locked = false;
       try {
+        locked = await acquireLock(env.DB);
+        if (!locked) {
+          console.log(JSON.stringify({ event: "poll_skipped", reason: "another_poll_is_running" }));
+          return;
+        }
         const result = await poll(env);
         console.log(JSON.stringify({ event: "poll_complete", ...result }));
       } catch (error) {
@@ -143,7 +203,10 @@ export default {
         await setState(env.DB, "last_check", new Date().toISOString()).catch(() => undefined);
         await setState(env.DB, "last_status", "error").catch(() => undefined);
         await setState(env.DB, "last_error", message.slice(0, 300)).catch(() => undefined);
+        // Never log environment values or full request URLs: webhook paths contain credentials.
         console.error(JSON.stringify({ event: "poll_failed", message }));
+      } finally {
+        if (locked) await releaseLock(env.DB).catch(() => undefined);
       }
     })());
   },
@@ -151,18 +214,22 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname !== "/health") return new Response("Not found", { status: 404 });
-    const [lastCheck, lastStatus, initialized, count] = await Promise.all([
+    if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+
+    const [lastCheck, lastStatus, initialized, count, lastError] = await Promise.all([
       getState(env.DB, "last_check"),
       getState(env.DB, "last_status"),
       getState(env.DB, "initialized"),
       env.DB.prepare("SELECT COUNT(*) AS count FROM sent_videos").first<{ count: number }>(),
+      getState(env.DB, "last_error"),
     ]);
     return Response.json({
-      ok: lastStatus !== "error",
+      ok: lastStatus === "ok" || lastStatus === "baseline",
       initialized: initialized === "true",
       lastCheck,
       lastStatus: lastStatus ?? "not_started",
       trackedVideos: count?.count ?? 0,
+      lastError: lastError || null,
     }, { headers: { "cache-control": "no-store" } });
   },
 };
