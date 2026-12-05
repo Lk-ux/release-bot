@@ -12,14 +12,22 @@ type Video = {
   url: string;
 };
 
+type PollLock = { token: string; value: string };
+
 const FEED_TIMEOUT_MS = 12_000;
 const DISCORD_TIMEOUT_MS = 10_000;
-const LOCK_TTL_MS = 9 * 60_000;
+const LOCK_TTL_MS = 4 * 60_000;
 const CHANNEL_ID_PATTERN = /^UC[a-zA-Z0-9_-]{22}$/;
 
 function decodeXml(value: string): string {
-  return value
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+  const cdata: string[] = [];
+  const withTokens = value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_match, content: string) => {
+    const token = "\u0000CDATA" + cdata.length + "\u0000";
+    cdata.push(content);
+    return token;
+  });
+
+  const decoded = withTokens
     .replace(/&#(x[0-9a-f]+|\d+);/gi, (_match, entity: string) => {
       const codePoint = entity[0].toLowerCase() === "x"
         ? Number.parseInt(entity.slice(1), 16)
@@ -33,8 +41,9 @@ function decodeXml(value: string): string {
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .trim();
+    .replace(/&apos;/g, "'");
+
+  return decoded.replace(/\u0000CDATA(\d+)\u0000/g, (_match, index: string) => cdata[Number(index)] ?? "").trim();
 }
 
 function xmlTag(tag: string): string {
@@ -55,13 +64,12 @@ export function parseYouTubeFeed(xml: string): Video[] {
     const channelId = extractTag(entry, "channelId");
     const title = extractTag(entry, "title");
     const published = extractTag(entry, "published");
-    const link = entry.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*>/i)?.[1] ?? "";
     return {
       id,
       channelId,
       title,
       published,
-      url: link || (id ? "https://www.youtube.com/watch?v=" + encodeURIComponent(id) : ""),
+      url: id ? "https://www.youtube.com/watch?v=" + encodeURIComponent(id) : "",
     };
   }).filter((video) =>
     video.id && video.title && video.url && Number.isFinite(Date.parse(video.published))
@@ -132,19 +140,21 @@ async function recordSent(db: D1Database, video: Video): Promise<void> {
   ).bind(video.id, video.title, video.published, new Date().toISOString()).run();
 }
 
-async function acquireLock(db: D1Database): Promise<boolean> {
+async function acquireLock(db: D1Database): Promise<PollLock | null> {
   const now = Date.now();
-  const expiresAt = now + LOCK_TTL_MS;
+  const token = crypto.randomUUID();
+  const value = (now + LOCK_TTL_MS) + "|" + token;
   const result = await db.prepare(
     "INSERT INTO bot_state (key, value) VALUES ('poll_lock', ?) " +
     "ON CONFLICT(key) DO UPDATE SET value = excluded.value " +
-    "WHERE CAST(bot_state.value AS INTEGER) < ?",
-  ).bind(String(expiresAt), now).run();
-  return (result.meta?.changes ?? 0) > 0;
+    "WHERE CAST(substr(bot_state.value, 1, instr(bot_state.value, '|') - 1) AS INTEGER) < ?",
+  ).bind(value, now).run();
+  return (result.meta?.changes ?? 0) > 0 ? { token, value } : null;
 }
 
-async function releaseLock(db: D1Database): Promise<void> {
-  await db.prepare("DELETE FROM bot_state WHERE key = 'poll_lock'").run();
+async function releaseLock(db: D1Database, lock: PollLock): Promise<void> {
+  await db.prepare("DELETE FROM bot_state WHERE key = 'poll_lock' AND value = ?")
+    .bind(lock.value).run();
 }
 
 function validateConfig(env: Env): void {
@@ -164,6 +174,14 @@ function validateConfig(env: Env): void {
   ) {
     throw new Error("DISCORD_WEBHOOK_URL must be a valid Discord HTTPS webhook URL");
   }
+}
+
+function safeErrorMessage(error: unknown, webhookUrl: string): string {
+  const raw = error instanceof Error ? error.message : "Unknown polling error";
+  return raw
+    .replaceAll(webhookUrl, "[redacted]")
+    .replace(/https?:\/\/discord(?:app)?\.com\/api\/webhooks\/\S+/gi, "[redacted Discord webhook]")
+    .slice(0, 300);
 }
 
 async function poll(env: Env): Promise<{ announced: number; initialized: boolean }> {
@@ -204,24 +222,23 @@ async function poll(env: Env): Promise<{ announced: number; initialized: boolean
 export default {
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil((async () => {
-      let locked = false;
+      let lock: PollLock | null = null;
       try {
-        locked = await acquireLock(env.DB);
-        if (!locked) {
+        lock = await acquireLock(env.DB);
+        if (!lock) {
           console.log(JSON.stringify({ event: "poll_skipped", reason: "another_poll_is_running" }));
           return;
         }
         const result = await poll(env);
         console.log(JSON.stringify({ event: "poll_complete", ...result }));
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown polling error";
+        const message = safeErrorMessage(error, env.DISCORD_WEBHOOK_URL ?? "");
         await setState(env.DB, "last_check", new Date().toISOString()).catch(() => undefined);
         await setState(env.DB, "last_status", "error").catch(() => undefined);
-        await setState(env.DB, "last_error", message.slice(0, 300)).catch(() => undefined);
-        // Never log environment values or full request URLs: webhook paths contain credentials.
+        await setState(env.DB, "last_error", message).catch(() => undefined);
         console.error(JSON.stringify({ event: "poll_failed", message }));
       } finally {
-        if (locked) await releaseLock(env.DB).catch(() => undefined);
+        if (lock) await releaseLock(env.DB, lock).catch(() => undefined);
       }
     })());
   },
