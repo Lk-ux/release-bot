@@ -66,9 +66,6 @@ export function createWranglerConfig(environment) {
     vars: {
       YOUTUBE_CHANNEL_ID: channelId
     },
-    secrets: {
-      required: ["DISCORD_WEBHOOK_URL"]
-    },
     triggers: {
       crons: ["*/5 * * * *"]
     },
