@@ -32,13 +32,13 @@ function tagValue(xml: string, tag: string): string {
 }
 
 export function parseYouTubeFeed(xml: string): Video[] {
-  const entries = xml.match(/<entry(?:\\s[^>]*)?>[\\s\\S]*?<\\/entry>/gi) ?? [];
+  const entries = xml.match(/<entry(?:\s[^>]*)?>[\s\S]*?<\/entry>/gi) ?? [];
   return entries.map((entry) => {
     const id = tagValue(entry, "videoId");
     const channelId = tagValue(entry, "channelId");
     const title = tagValue(entry, "title");
     const published = tagValue(entry, "published");
-    const link = entry.match(/<link\\b[^>]*href=["']([^"']+)["'][^>]*>/i)?.[1] ?? "";
+    const link = entry.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*>/i)?.[1] ?? "";
     return { id, channelId, title, published, url: link || (id ? `https://www.youtube.com/watch?v=${encodeURIComponent(id)}` : "") };
   }).filter((video) => video.id && video.title && video.url && video.published);
 }
