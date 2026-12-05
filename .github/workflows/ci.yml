@@ -17,17 +17,27 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out current main
-        uses: actions/checkout@v4
-        with:
-          ref: main
+      - name: Download source archive
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p source
+          curl --fail --location --silent --show-error \
+            --header "Authorization: Bearer ${GITHUB_TOKEN}" \
+            --header "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/zipball/refs/heads/main" \
+            --output source.zip
+          unzip -q source.zip -d source
+          PROJECT_ROOT="$(find source -mindepth 1 -maxdepth 1 -type d -print -quit)"
+          test -n "$PROJECT_ROOT"
+          echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Install dependencies
-        run: npm install
+        run: cd "$PROJECT_ROOT" && npm install
       - name: Type-check
-        run: npm run typecheck
+        run: cd "$PROJECT_ROOT" && npm run typecheck
       - name: Run tests
-        run: npm test
+        run: cd "$PROJECT_ROOT" && npm test
