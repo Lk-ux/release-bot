@@ -4,6 +4,9 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-05",
   "workers_dev": true,
+  "vars": {
+    "YOUTUBE_CHANNEL_ID": "REPLACE_WITH_YOUTUBE_CHANNEL_ID"
+  },
   "triggers": {
     "crons": ["*/5 * * * *"]
   },
