@@ -7,7 +7,7 @@
     "dev": "node scripts/generate-wrangler-config.mjs && wrangler dev",
     "deploy": "node scripts/deploy-cloudflare.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "node --test scripts/cloudflare-config.test.mjs && vitest run",
     "test:config": "node --test scripts/cloudflare-config.test.mjs",
     "test:watch": "vitest",
     "db:migrate:local": "node scripts/migrate-d1.mjs --local",
