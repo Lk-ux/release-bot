@@ -58,7 +58,7 @@ The Worker name used by Cloudflare must match `WORKER_NAME`. If you choose a dif
 
 Cloudflare Workers Builds installs dependencies from `package.json` before running the commands, so no separate build command is needed. Its build variables are available to the deploy command; the deployment script generates an ignored `wrangler.jsonc` from those values, applies the D1 migrations to that installation's database, and deploys the Worker.
 
-The Cloudflare build token must be able to deploy Workers and apply D1 migrations. If deployment reports a D1 permission error, edit or replace the build API token to include **D1: Edit** as well as the required Workers deployment permissions.
+The automatically generated Workers Builds token includes **Workers Scripts: Edit**, but Cloudflare's documented default permissions do not include D1. Before deploying, open **My Profile → API Tokens**, edit the token selected for this Worker's Builds integration, and add the account-level **D1: Edit** permission. Keep the existing Workers Scripts: Edit permission. Then save the token and select it in the Worker's Build settings if needed. Without D1: Edit, the migration step will fail even if the Worker deployment permission is present.
 
 ### 4. Add your Discord webhook as a runtime secret
 
