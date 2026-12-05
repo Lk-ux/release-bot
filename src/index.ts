@@ -16,7 +16,7 @@ type PollLock = { token: string; value: string };
 
 const FEED_TIMEOUT_MS = 12_000;
 const DISCORD_TIMEOUT_MS = 10_000;
-const LOCK_TTL_MS = 4 * 60_000;
+const LOCK_TTL_MS = 9 * 60_000;
 const CHANNEL_ID_PATTERN = /^UC[a-zA-Z0-9_-]{22}$/;
 
 function decodeXml(value: string): string {
