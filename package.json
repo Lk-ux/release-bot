@@ -8,7 +8,9 @@
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "db:migrate:local": "wrangler d1 migrations apply release-bot-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply release-bot-db --remote"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20261201.0",
