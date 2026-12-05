@@ -29,6 +29,16 @@ describe("parseYouTubeFeed", () => {
     expect(parseYouTubeFeed(xml)[0]?.title).toBe("Release <Update>");
   });
 
+  it("decodes numeric XML entities", () => {
+    const xml = feed.replace("Release &amp; update", "Release &#x26; update");
+    expect(parseYouTubeFeed(xml)[0]?.title).toBe("Release & update");
+  });
+
+  it("does not decode entities inside CDATA", () => {
+    const xml = feed.replace("<title>Release &amp; update</title>", "<title><![CDATA[Release &amp; update]]></title>");
+    expect(parseYouTubeFeed(xml)[0]?.title).toBe("Release &amp; update");
+  });
+
   it("ignores incomplete entries", () => {
     expect(parseYouTubeFeed("<feed><entry><title>Missing fields</title></entry></feed>")).toEqual([]);
   });
