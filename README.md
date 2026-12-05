@@ -13,11 +13,11 @@ A lightweight YouTube upload notifier. A Cloudflare Worker polls a channel's pub
 
 1. The scheduled Worker fetches `https://www.youtube.com/feeds/videos.xml?channel_id=CHANNEL_ID`.
 2. It validates the channel ID and parses feed entries.
-3. On its first successful run, it records the current feed as a baseline without posting old uploads.
+3. On its first successful run, it records current feed entries as a baseline without posting old uploads.
 4. On later runs, it posts unseen videos oldest-first and records each video only after Discord accepts the webhook request.
 5. `GET /health` returns non-secret operational status.
 
-Delivery is at-least-once: a rare process failure after Discord accepts a message but before D1 records it can cause a duplicate on the next poll.
+A D1-backed expiring lock prevents overlapping scheduled invocations from racing. Delivery is at-least-once: a process failure after Discord accepts a message but before D1 records it can still cause a rare duplicate.
 
 ## Setup
 
@@ -27,9 +27,7 @@ Delivery is at-least-once: a rare process failure after Discord accepts a messag
 npm install
 ```
 
-### 2. Create Cloudflare resources
-
-Create a D1 database named `release-bot-db`:
+### 2. Create the Cloudflare D1 database
 
 ```sh
 npx wrangler d1 create release-bot-db
@@ -46,7 +44,7 @@ npm run db:migrate:remote
 
 ### 3. Configure secrets
 
-Set the YouTube channel ID (starts with `UC` and is 24 characters total) as a Worker variable, and store the Discord webhook as a secret:
+Set `YOUTUBE_CHANNEL_ID` in `wrangler.jsonc` under `vars`, then store the Discord webhook as a Worker secret:
 
 ```sh
 npx wrangler secret put DISCORD_WEBHOOK_URL
@@ -54,7 +52,7 @@ npx wrangler secret put DISCORD_WEBHOOK_URL
 
 For local development, copy `.env.example` to `.dev.vars` and replace both placeholders. Never commit `.dev.vars` or paste the webhook into issues, logs, or screenshots.
 
-### 4. Deploy
+### 4. Test and deploy
 
 ```sh
 npm run typecheck
@@ -66,7 +64,7 @@ The five-minute Cron Trigger is configured in `wrangler.jsonc`. Visit `https://Y
 
 ## First-run behavior
 
-The first successful poll intentionally records current feed entries without announcing them. This avoids a burst of old uploads when the bot is first installed. New uploads are announced on subsequent polls.
+The first successful poll intentionally records current feed entries without announcing them. This avoids a burst of historical notifications when the bot is first installed. New uploads are announced on subsequent polls.
 
 ## Development
 
@@ -80,8 +78,10 @@ For a live integration test, use a test Discord channel and a channel that can p
 
 ## Security and operations
 
-- The webhook URL is a secret; it is never returned by the health endpoint.
+- The webhook URL is validated but never returned by the health endpoint or written to logs.
 - Discord mentions are disabled in webhook payloads.
 - Feed and webhook requests have timeouts.
-- Failed Discord posts are not marked as sent.
+- Failed Discord posts are not marked as delivered.
+- A D1 lock helps prevent overlapping runs.
+- Feed parsing ignores entries with invalid publication timestamps.
 - The health endpoint exposes counts and status only, not credentials.
