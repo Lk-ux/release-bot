@@ -63,9 +63,11 @@ export function createWranglerConfig(environment) {
     main: "src/index.ts",
     compatibility_date: "2026-12-05",
     workers_dev: true,
-    keep_vars: true,
     vars: {
       YOUTUBE_CHANNEL_ID: channelId
+    },
+    secrets: {
+      required: ["DISCORD_WEBHOOK_URL"]
     },
     triggers: {
       crons: ["*/5 * * * *"]
