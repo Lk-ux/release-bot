@@ -14,7 +14,7 @@ const feed = `<?xml version="1.0" encoding="UTF-8"?>
 </feed>`;
 
 describe("parseYouTubeFeed", () => {
-  it("extracts video metadata and decodes XML entities", () => {
+  it("extracts namespaced metadata and decodes XML entities", () => {
     expect(parseYouTubeFeed(feed)).toEqual([{
       id: "abc123",
       channelId: "UC1234567890123456789012",
@@ -24,8 +24,18 @@ describe("parseYouTubeFeed", () => {
     }]);
   });
 
+  it("supports CDATA titles", () => {
+    const xml = feed.replace("<title>Release &amp; update</title>", "<title><![CDATA[Release <Update>]]></title>");
+    expect(parseYouTubeFeed(xml)[0]?.title).toBe("Release <Update>");
+  });
+
   it("ignores incomplete entries", () => {
     expect(parseYouTubeFeed("<feed><entry><title>Missing fields</title></entry></feed>")).toEqual([]);
+  });
+
+  it("ignores entries with invalid publication dates", () => {
+    const xml = feed.replace("2026-12-05T10:00:00+00:00", "not-a-date");
+    expect(parseYouTubeFeed(xml)).toEqual([]);
   });
 
   it("handles an empty feed", () => {
