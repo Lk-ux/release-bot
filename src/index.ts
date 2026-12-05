@@ -14,12 +14,21 @@ type Video = {
 
 const FEED_TIMEOUT_MS = 12_000;
 const DISCORD_TIMEOUT_MS = 10_000;
-const LOCK_TTL_MS = 4 * 60_000;
+const LOCK_TTL_MS = 9 * 60_000;
 const CHANNEL_ID_PATTERN = /^UC[a-zA-Z0-9_-]{22}$/;
 
 function decodeXml(value: string): string {
   return value
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&#(x[0-9a-f]+|\d+);/gi, (_match, entity: string) => {
+      const codePoint = entity[0].toLowerCase() === "x"
+        ? Number.parseInt(entity.slice(1), 16)
+        : Number.parseInt(entity, 10);
+      return Number.isInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff &&
+        !(codePoint >= 0xd800 && codePoint <= 0xdfff)
+        ? String.fromCodePoint(codePoint)
+        : "�";
+    })
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
@@ -29,31 +38,34 @@ function decodeXml(value: string): string {
 }
 
 function xmlTag(tag: string): string {
-  return `(?:[\\w-]+:)?${tag}`;
+  return "(?:[\\w-]+:)?" + tag;
 }
 
 function extractTag(xml: string, tag: string): string {
   const qualified = xmlTag(tag);
-  const match = xml.match(new RegExp(`<${qualified}\\b[^>]*>([\\s\\S]*?)<\\/${qualified}\\s*>`, "i"));
+  const expression = "<" + qualified + "\\b[^>]*>([\\s\\S]*?)</" + qualified + "\\s*>";
+  const match = xml.match(new RegExp(expression, "i"));
   return match ? decodeXml(match[1]) : "";
 }
 
 export function parseYouTubeFeed(xml: string): Video[] {
-  const entries = xml.match(/<entry(?:\\s[^>]*)?>[\\s\\S]*?<\\/entry>/gi) ?? [];
+  const entries = xml.match(/<entry(?:\s[^>]*)?>[\s\S]*?<\/entry>/gi) ?? [];
   return entries.map((entry) => {
     const id = extractTag(entry, "videoId");
     const channelId = extractTag(entry, "channelId");
     const title = extractTag(entry, "title");
     const published = extractTag(entry, "published");
-    const link = entry.match(/<link\\b[^>]*href=["']([^"']+)["'][^>]*>/i)?.[1] ?? "";
+    const link = entry.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*>/i)?.[1] ?? "";
     return {
       id,
       channelId,
       title,
       published,
-      url: link || (id ? `https://www.youtube.com/watch?v=${encodeURIComponent(id)}` : ""),
+      url: link || (id ? "https://www.youtube.com/watch?v=" + encodeURIComponent(id) : ""),
     };
-  }).filter((video) => video.id && video.title && video.url && Number.isFinite(Date.parse(video.published)));
+  }).filter((video) =>
+    video.id && video.title && video.url && Number.isFinite(Date.parse(video.published))
+  );
 }
 
 async function fetchFeed(channelId: string): Promise<Video[]> {
@@ -63,9 +75,9 @@ async function fetchFeed(channelId: string): Promise<Video[]> {
     headers: { "user-agent": "release-bot/1.0 (+https://github.com/Lk-ux/release-bot)" },
     signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
   });
-  if (!response.ok) throw new Error(`YouTube feed returned HTTP ${response.status}`);
+  if (!response.ok) throw new Error("YouTube feed returned HTTP " + response.status);
   const xml = await response.text();
-  if (!/<feed(?:\\s|>)/i.test(xml) || !xml.includes("youtube.com")) {
+  if (!/<feed(?:\s|>)/i.test(xml) || !xml.includes("youtube.com")) {
     throw new Error("YouTube returned an unexpected feed document");
   }
   const videos = parseYouTubeFeed(xml);
@@ -95,7 +107,10 @@ async function postToDiscord(video: Video, webhookUrl: string): Promise<void> {
   });
   if (!response.ok) {
     const retryAfter = response.headers.get("retry-after");
-    throw new Error(`Discord webhook returned HTTP ${response.status}${retryAfter ? ` (retry after ${retryAfter}s)` : ""}`);
+    throw new Error(
+      "Discord webhook returned HTTP " + response.status +
+      (retryAfter ? " (retry after " + retryAfter + "s)" : "")
+    );
   }
 }
 
