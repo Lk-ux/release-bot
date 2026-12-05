@@ -178,8 +178,8 @@ function validateConfig(env: Env): void {
 
 function safeErrorMessage(error: unknown, webhookUrl: string): string {
   const raw = error instanceof Error ? error.message : "Unknown polling error";
-  return raw
-    .replaceAll(webhookUrl, "[redacted]")
+  const redacted = webhookUrl ? raw.replaceAll(webhookUrl, "[redacted]") : raw;
+  return redacted
     .replace(/https?:\/\/discord(?:app)?\.com\/api\/webhooks\/\S+/gi, "[redacted Discord webhook]")
     .slice(0, 300);
 }
