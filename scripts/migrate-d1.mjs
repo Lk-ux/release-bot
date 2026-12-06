@@ -15,7 +15,7 @@ try {
 }
 
 const executable = process.platform === "win32" ? "npx.cmd" : "npx";
-const result = spawnSync(executable, ["wrangler", "d1", "migrations", "apply", "DB", mode, "--config", "wrangler.jsonc"], {
+const result = spawnSync(executable, ["wrangler", "d1", "migrations", "apply", loadInstallationEnvironment().D1_DATABASE_NAME || "release-bot-db", mode, "--config", "wrangler.jsonc"], {
   stdio: "inherit",
   env: process.env
 });
