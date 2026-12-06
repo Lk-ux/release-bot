@@ -56,7 +56,7 @@ Add the following under **Build variables and secrets**. These values are passed
 
 The Worker name used by Cloudflare must match `WORKER_NAME`. If you choose a different name when creating the Worker, set the same value as a build variable. If your D1 database has a different name, set `D1_DATABASE_NAME`.
 
-Cloudflare Workers Builds installs dependencies from `package.json` before running the commands, so no separate build command is needed. Its build variables are available to the deploy command; the deployment script generates an ignored `wrangler.jsonc` from those values, applies the D1 migrations to that installation's database, and deploys the Worker.
+Cloudflare Workers Builds automatically installs project dependencies from `package.json` unless `SKIP_DEPENDENCY_INSTALL` is enabled, so no separate build command is needed. Its build variables are available to the deploy command; the deployment script generates an ignored `wrangler.jsonc` from those values, applies the D1 migrations to that installation's database, and deploys the Worker.
 
 The automatically generated Workers Builds token includes **Workers Scripts: Edit**, but Cloudflare's documented default permissions do not include D1. Before deploying, open **My Profile → API Tokens**, edit the token selected for this Worker's Builds integration, and add the account-level **D1: Edit** permission. Keep the existing Workers Scripts: Edit permission. Then save the token and select it in the Worker's Build settings if needed. Without D1: Edit, the migration step will fail even if the Worker deployment permission is present.
 
