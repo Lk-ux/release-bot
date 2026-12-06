@@ -3,14 +3,16 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "packageManager": "npm@10.9.2",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "dev": "node scripts/generate-wrangler-config.mjs && wrangler dev",
+    "deploy": "node scripts/deploy-cloudflare.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "node --test scripts/cloudflare-config.test.mjs && vitest run",
+    "test:config": "node --test scripts/cloudflare-config.test.mjs",
     "test:watch": "vitest",
-    "db:migrate:local": "wrangler d1 migrations apply release-bot-db --local",
-    "db:migrate:remote": "wrangler d1 migrations apply release-bot-db --remote"
+    "db:migrate:local": "node scripts/migrate-d1.mjs --local",
+    "db:migrate:remote": "node scripts/migrate-d1.mjs --remote"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261203.1",
