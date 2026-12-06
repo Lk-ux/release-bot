@@ -1,0 +1,4 @@
+# Copy this file to .dev.vars for local development.
+# Use a Discord webhook belonging to a test channel.
+# Never commit a real webhook URL.
+DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/REPLACE/REPLACE
