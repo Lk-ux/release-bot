@@ -28,5 +28,5 @@ function runWrangler(args) {
 
 console.log("Deploying Worker:", config.name);
 console.log("Using this installation's D1 database:", environment.D1_DATABASE_NAME || "release-bot-db");
-runWrangler(["d1", "migrations", "apply", "DB", "--remote", "--config", "wrangler.jsonc"]);
+runWrangler(["d1", "migrations", "apply", environment.D1_DATABASE_NAME || "release-bot-db", "--remote", "--config", "wrangler.jsonc"]);
 runWrangler(["deploy", "--config", "wrangler.jsonc"]);
